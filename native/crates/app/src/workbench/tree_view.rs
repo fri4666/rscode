@@ -656,9 +656,15 @@ impl Workbench {
     }
 
     fn tree_row(&self, id: &'static str, tree: &CustomTree, item: &TreeItem, depth: usize, index: usize, focused: bool, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let foreground = self.foreground_or("sideBar.foreground");
+        let side_foreground = self.foreground_or("sideBar.foreground");
         let handle = item.handle.clone();
         let selected = tree.selection.contains(&handle);
+        // A selected row's twistie, icon, fallback label and badge take its selection foreground, as in Open Editors.
+        let (selection, selection_foreground) = match focused {
+            true => (self.color("list.activeSelectionBackground"), self.theme.color("list.activeSelectionForeground")),
+            false => (self.color("list.inactiveSelectionBackground"), self.theme.color("list.inactiveSelectionForeground")),
+        };
+        let foreground = if selected { selection_foreground.unwrap_or(side_foreground) } else { side_foreground };
         let is_focus = focused && tree.focus.as_ref() == Some(&handle);
         let expanded = tree.expanded.contains(&handle);
         let mut context = self.key_context(window);
@@ -678,10 +684,6 @@ impl Workbench {
             cx.stop_propagation();
             workbench.toggle_tree_item(id, &toggled, cx);
         }));
-        let (selection, selection_foreground) = match focused {
-            true => (self.color("list.activeSelectionBackground"), self.theme.color("list.activeSelectionForeground")),
-            false => (self.color("list.inactiveSelectionBackground"), self.theme.color("list.inactiveSelectionForeground")),
-        };
         let hover = self.tree_item_hover(id, tree, item);
         let checkbox = item.checked().map(|checked| self.tree_item_checkbox(id, &handle, checked, selected, cx));
         let label = self.tree_item_label(item);

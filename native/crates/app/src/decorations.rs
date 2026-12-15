@@ -93,7 +93,7 @@ impl Decorations {
             return;
         }
         // The path's own entry may still bubble through another provider; only an answer that still bubbles keeps the index.
-        let still_bubbles = self.cache.get(path_key).is_some_and(|entries| entries.values().any(|entry| entry.as_ref().is_some_and(|data| data.bubble)));
+        let still_bubbles = self.cache.get(path_key).is_some_and(|entries| entries.values().any(|entry| entry.as_ref().and_then(|data| data.as_ref()).is_some_and(|data| data.bubble)));
         if still_bubbles {
             for folder in Self::ancestors(path_key) {
                 self.bubble_folders.insert(folder);
@@ -127,8 +127,8 @@ impl Decorations {
     fn has_bubbling_descendant(&self, folder: &str) -> bool {
         let folder = folder.trim_end_matches(['/', std::path::MAIN_SEPARATOR]);
         self.cache.iter().any(|(child, entries)| {
-            child.strip_prefix(folder).is_some_and(|rest| rest.starts_with(['/','\']) || rest.starts_with(std::path::MAIN_SEPARATOR))
-                && entries.values().any(|entry| entry.as_ref().is_some_and(|data| data.bubble))
+            child.strip_prefix(folder).is_some_and(|rest| rest.starts_with(['/', '\\']) || rest.starts_with(std::path::MAIN_SEPARATOR))
+                && entries.values().any(|entry| entry.as_ref().and_then(|data| data.as_ref()).is_some_and(|data| data.bubble))
         })
     }
 
@@ -257,7 +257,7 @@ impl Decorations {
     fn bubble_folders_from_cache(&self) -> HashSet<String> {
         let mut folders = HashSet::new();
         for (path, entries) in &self.cache {
-            if entries.values().any(|entry| entry.as_ref().is_some_and(|data| data.bubble)) {
+            if entries.values().any(|entry| entry.as_ref().and_then(|data| data.as_ref()).is_some_and(|data| data.bubble)) {
                 folders.extend(Self::ancestors(path));
             }
         }

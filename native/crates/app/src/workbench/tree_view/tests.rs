@@ -341,23 +341,15 @@ fn invalid_views_and_view_containers_are_extension_messages() {
 /// (rscode#241). An item without a resource asks for nothing.
 #[gpui::test]
 fn a_row_with_a_resource_asks_for_and_shows_its_file_decoration(cx: &mut TestAppContext) {
-    let (workbench, cx, receiver) = workbench_with("decorations", cx);
-    workbench.update(cx, |workbench, cx| workbench.expand_pane(crate::workbench::view_panes::PaneContainer::Explorer, VIEW, cx));
-    request(&workbench, cx, "$registerTreeViewDataProvider", json!([VIEW, {}]));
-    let register = ForwardedRequest { req: 2, proxy: "MainThreadDecorations", method: "$registerDecorationProvider".into(), args: vec![json!(7), json!("Git")] };
-    drop(workbench.update_in(cx, |workbench, window, cx| workbench.handle_host_request(register, window, cx)));
-    cx.run_until_parked();
-    receiver.try_iter().for_each(drop);
-
     let file = json!({ "handle": "f", "parentHandle": Value::Null, "label": { "label": "a.ts" }, "collapsibleState": 0, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/a.ts" } });
     // `treeView.ts` `getFileKind`: the `folder` theme icon makes an empty folder expandable kind, so it bubbles.
     let folder = json!({ "handle": "d", "parentHandle": Value::Null, "label": { "label": "src" }, "collapsibleState": 0, "themeIcon": { "id": "folder" }, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/src" } });
     // the folder's bubbling child: it is what puts the dot on the folder row.
     let child = json!({ "handle": "c", "parentHandle": Value::Null, "label": { "label": "b.ts" }, "collapsibleState": 0, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/src/b.ts" } });
-    let roots = json!([[0, file, folder, child, item("p", None, 0)]]);
+    let roots = [(Value::Null, json!([[0, file, folder, child, item("p", None, 0)]]))];
     let answer = |method: &str, args: &[Value]| match method {
         "$hasResolve" => json!(false),
-        "$getChildren" => roots.clone(),
+        "$getChildren" => roots[0].1.clone(),
         "$provideDecorations" => {
             let mut reply = serde_json::Map::new();
             for asked in args[1].as_array().unwrap() {
@@ -372,12 +364,20 @@ fn a_row_with_a_resource_asks_for_and_shows_its_file_decoration(cx: &mut TestApp
         }
         _ => Value::Null,
     };
+    let (workbench, cx, receiver) = workbench_with("decorations", cx);
+    workbench.update(cx, |workbench, cx| workbench.expand_pane(crate::workbench::view_panes::PaneContainer::Explorer, VIEW, cx));
+    request(&workbench, cx, "$registerTreeViewDataProvider", json!([VIEW, {}]));
+    let register = ForwardedRequest { req: 2, proxy: "MainThreadDecorations", method: "$registerDecorationProvider".into(), args: vec![json!(7), json!("Git")] };
+    drop(workbench.update_in(cx, |workbench, window, cx| workbench.handle_host_request(register, window, cx)));
+    // One `answer` for every round (tree fetch and decoration asks alike): the first decoration asks go out
+    // while the roots are being fetched, and dropping them would leave the cache pending forever.
     let mut messages = Vec::new();
     for _ in 0..3 {
         messages.extend(sent_with(&receiver, cx, &answer));
     }
+    draw(cx);
     let asked: Vec<String> = messages.iter().filter(|(method, _)| *method == "$provideDecorations").flat_map(|(_, args)| args[1].as_array().unwrap().iter().map(|asked| crate::uri::json_fs_path(&asked["uri"]))).collect();
-    assert!(asked.contains(&"/w/a.ts".to_owned()), "{asked:?}");
+    assert!(asked.contains(&"/w/a.ts".to_owned()), "asks: {asked:?}; traffic: {:?}", messages.iter().map(|(m, a)| format!("{m}{a:?}")).collect::<Vec<_>>());
     assert!(asked.contains(&"/w/src".to_owned()), "{asked:?}");
     assert!(asked.contains(&"/w/src/b.ts".to_owned()), "{asked:?}");
     // The rows paint the answer: the file's letter badge and the folder's bubble dot draw, the plain row's do not.
