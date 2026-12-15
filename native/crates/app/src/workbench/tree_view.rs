@@ -690,6 +690,18 @@ impl Workbench {
             Value::Bool(true) => super::host_requests::uri_parts(&item.dto["resourceUri"]).ok().and_then(|(_, path)| path.parent().map(|folder| crate::quick_input::path_label(folder, self.workspace()))),
             _ => item.description(),
         };
+        // treeView.ts `TreeRenderer.renderElement`: an item with a `resourceUri` draws as a resource label
+        // (`setResource` with `fileDecorations` from `explorer.decorations`), so the resource's file decorations
+        // color its label and badge it, as in the explorer and Open Editors; a folder's includes its bubbling
+        // children. The rows ask while they draw (`file_decoration` notes the ask); the frame's end sends them.
+        let decoration = match super::host_requests::uri_parts(&item.dto["resourceUri"]) {
+            Ok(("file", path)) => self.file_decoration(&path, item.collapsible != Collapsible::None),
+            _ => None,
+        };
+        let decoration_color = self.decoration_color(decoration.as_ref(), self.setting("explorer.decorations.colors") != json!(false)).filter(|_| !(selected && focused));
+        let badge_color = decoration_color.unwrap_or(foreground);
+        let badge = self.decoration_badge(decoration.as_ref(), badge_color).filter(|_| self.setting("explorer.decorations.badges") != json!(false));
+        let badge = badge.map(|badge| if selected && focused { badge.text_color(foreground) } else { badge });
         let clicked = handle.clone();
         let context_menu = context.clone();
         let menu_args = args.clone();
@@ -734,8 +746,9 @@ impl Workbench {
             .children(checkbox)
             .children(self.tree_item_icon(item, foreground).map(|icon| icon.ml(px(3.)).mr(px(6.))))
             // iconLabel.ts: the label shrinks with an ellipsis once its description is gone.
-            .child(div().min_w_0().truncate().when(item.strikethrough(), |label| label.line_through()).child(label))
+            .child(div().min_w_0().truncate().when(item.strikethrough(), |label| label.line_through()).when_some(decoration_color, |label, color| label.text_color(color)).child(label))
             .children(description.map(|description| super::icon_label::label_description().flex_1().min_w_0().truncate().opacity(0.7).child(description)))
+            .children(badge)
             .child(div().flex_none().ml_auto().invisible().group_hover(row_id, |actions| actions.visible()).when(selected || is_focus, |actions| actions.visible()).child(actions))
             .on_click(cx.listener(move |workbench, _: &ClickEvent, window, cx| workbench.tree_item_clicked(id, &clicked, window, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |workbench, event: &MouseDownEvent, window, cx| {

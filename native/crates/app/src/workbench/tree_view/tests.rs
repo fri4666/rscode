@@ -334,3 +334,56 @@ fn invalid_views_and_view_containers_are_extension_messages() {
         (Error, "property `when` can be omitted or must be of type `string`"),
     ]));
 }
+
+/// treeView.ts `TreeRenderer.renderElement`: an item with a `resourceUri` draws as a resource label
+/// (`setResource` with `fileDecorations` from `explorer.decorations`), so its row asks for the resource's
+/// file decorations, colors the label with the answer and badges it, as the explorer and Open Editors rows do
+/// (rscode#241). An item without a resource asks for nothing.
+#[gpui::test]
+fn a_row_with_a_resource_asks_for_and_shows_its_file_decoration(cx: &mut TestAppContext) {
+    let (workbench, cx, receiver) = workbench_with("decorations", cx);
+    workbench.update(cx, |workbench, cx| workbench.expand_pane(crate::workbench::view_panes::PaneContainer::Explorer, VIEW, cx));
+    request(&workbench, cx, "$registerTreeViewDataProvider", json!([VIEW, {}]));
+    let register = ForwardedRequest { req: 2, proxy: "MainThreadDecorations", method: "$registerDecorationProvider".into(), args: vec![json!(7), json!("Git")] };
+    drop(workbench.update_in(cx, |workbench, window, cx| workbench.handle_host_request(register, window, cx)));
+    cx.run_until_parked();
+    receiver.try_iter().for_each(drop);
+
+    let file = json!({ "handle": "f", "parentHandle": Value::Null, "label": { "label": "a.ts" }, "collapsibleState": 0, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/a.ts" } });
+    let folder = json!({ "handle": "d", "parentHandle": Value::Null, "label": { "label": "src" }, "collapsibleState": 1, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/src" } });
+    let roots = json!([[0, file, folder, item("p", None, 0)]]);
+    let answer = |method: &str, args: &[Value]| match method {
+        "$hasResolve" => json!(false),
+        "$getChildren" => roots.clone(),
+        "$provideDecorations" => {
+            let mut reply = serde_json::Map::new();
+            for asked in args[1].as_array().unwrap() {
+                let data = match crate::uri::json_fs_path(&asked["uri"]).as_str() {
+                    "/w/a.ts" => json!([false, "Modified", "M", { "id": "gitDecoration.modifiedResourceForeground" }]),
+                    "/w/src" => json!([false, "Folder", "F", null]),
+                    _ => Value::Null,
+                };
+                reply.insert(asked["id"].to_string(), data);
+            }
+            Value::Object(reply)
+        }
+        _ => Value::Null,
+    };
+    let mut messages = Vec::new();
+    for _ in 0..3 {
+        messages.extend(sent_with(&receiver, cx, &answer));
+    }
+    let asked: Vec<String> = messages.iter().filter(|(method, _)| *method == "$provideDecorations").flat_map(|(_, args)| args[1].as_array().unwrap().iter().map(|asked| crate::uri::json_fs_path(&asked["uri"]))).collect();
+    assert_eq!(asked.len(), 2, "one ask per resource row: {asked:?}");
+    assert!(asked.contains(&"/w/a.ts".to_owned()), "{asked:?}");
+    assert!(asked.contains(&"/w/src".to_owned()), "{asked:?}");
+    assert!(cx.debug_bounds("tree-row-f").is_some() && cx.debug_bounds("tree-row-d").is_some(), "both resource rows draw");
+    let (file, folder) = workbench.read_with(cx, |workbench, _| {
+        (
+            workbench.file_decoration(Path::new("/w/a.ts"), false).map(|decoration| (decoration.letter, decoration.color, decoration.tooltip)),
+            workbench.file_decoration(Path::new("/w/src"), true).map(|decoration| (decoration.letter, decoration.color, decoration.tooltip)),
+        )
+    });
+    assert_eq!(file, Some((Some("M".to_owned()), Some("gitDecoration.modifiedResourceForeground".to_owned()), Some("Modified".to_owned()))));
+    assert_eq!(folder, Some((Some("F".to_owned()), None, Some("Folder".to_owned()))));
+}
