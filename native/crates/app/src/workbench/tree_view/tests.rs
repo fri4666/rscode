@@ -350,8 +350,11 @@ fn a_row_with_a_resource_asks_for_and_shows_its_file_decoration(cx: &mut TestApp
     receiver.try_iter().for_each(drop);
 
     let file = json!({ "handle": "f", "parentHandle": Value::Null, "label": { "label": "a.ts" }, "collapsibleState": 0, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/a.ts" } });
-    let folder = json!({ "handle": "d", "parentHandle": Value::Null, "label": { "label": "src" }, "collapsibleState": 1, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/src" } });
-    let roots = json!([[0, file, folder, item("p", None, 0)]]);
+    // `treeView.ts` `getFileKind`: the `folder` theme icon makes an empty folder expandable kind, so it bubbles.
+    let folder = json!({ "handle": "d", "parentHandle": Value::Null, "label": { "label": "src" }, "collapsibleState": 0, "themeIcon": { "id": "folder" }, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/src" } });
+    // the folder's bubbling child: it is what puts the dot on the folder row.
+    let child = json!({ "handle": "c", "parentHandle": Value::Null, "label": { "label": "b.ts" }, "collapsibleState": 0, "resourceUri": { "$mid": 1, "scheme": "file", "path": "/w/src/b.ts" } });
+    let roots = json!([[0, file, folder, child, item("p", None, 0)]]);
     let answer = |method: &str, args: &[Value]| match method {
         "$hasResolve" => json!(false),
         "$getChildren" => roots.clone(),
@@ -360,7 +363,7 @@ fn a_row_with_a_resource_asks_for_and_shows_its_file_decoration(cx: &mut TestApp
             for asked in args[1].as_array().unwrap() {
                 let data = match crate::uri::json_fs_path(&asked["uri"]).as_str() {
                     "/w/a.ts" => json!([false, "Modified", "M", { "id": "gitDecoration.modifiedResourceForeground" }]),
-                    "/w/src" => json!([false, "Folder", "F", null]),
+                    "/w/src/b.ts" => json!([true, "Modified", "M", { "id": "gitDecoration.modifiedResourceForeground" }]),
                     _ => Value::Null,
                 };
                 reply.insert(asked["id"].to_string(), data);
@@ -374,16 +377,20 @@ fn a_row_with_a_resource_asks_for_and_shows_its_file_decoration(cx: &mut TestApp
         messages.extend(sent_with(&receiver, cx, &answer));
     }
     let asked: Vec<String> = messages.iter().filter(|(method, _)| *method == "$provideDecorations").flat_map(|(_, args)| args[1].as_array().unwrap().iter().map(|asked| crate::uri::json_fs_path(&asked["uri"]))).collect();
-    assert_eq!(asked.len(), 2, "one ask per resource row: {asked:?}");
     assert!(asked.contains(&"/w/a.ts".to_owned()), "{asked:?}");
     assert!(asked.contains(&"/w/src".to_owned()), "{asked:?}");
+    assert!(asked.contains(&"/w/src/b.ts".to_owned()), "{asked:?}");
+    // The rows paint the answer: the file's letter badge and the folder's bubble dot draw, the plain row's do not.
     assert!(cx.debug_bounds("tree-row-f").is_some() && cx.debug_bounds("tree-row-d").is_some(), "both resource rows draw");
+    assert!(cx.debug_bounds("tree-badge-f").is_some(), "the file row shows its badge");
+    assert!(cx.debug_bounds("tree-badge-d").is_some(), "the folder row shows its bubble dot");
+    assert!(cx.debug_bounds("tree-badge-p").is_none(), "a row without a resource has no badge");
     let (file, folder) = workbench.read_with(cx, |workbench, _| {
         (
-            workbench.file_decoration(Path::new("/w/a.ts"), false).map(|decoration| (decoration.letter, decoration.color, decoration.tooltip)),
-            workbench.file_decoration(Path::new("/w/src"), true).map(|decoration| (decoration.letter, decoration.color, decoration.tooltip)),
+            workbench.file_decoration(Path::new("/w/a.ts"), false).map(|decoration| (decoration.letter, decoration.color, decoration.tooltip, decoration.bubbled)),
+            workbench.file_decoration(Path::new("/w/src"), true).map(|decoration| (decoration.letter, decoration.color, decoration.tooltip, decoration.bubbled)),
         )
     });
-    assert_eq!(file, Some((Some("M".to_owned()), Some("gitDecoration.modifiedResourceForeground".to_owned()), Some("Modified".to_owned()))));
-    assert_eq!(folder, Some((Some("F".to_owned()), None, Some("Folder".to_owned()))));
+    assert_eq!(file, Some((Some("M".to_owned()), Some("gitDecoration.modifiedResourceForeground".to_owned()), Some("Modified".to_owned()), false)));
+    assert_eq!(folder, Some((None, Some("gitDecoration.modifiedResourceForeground".to_owned()), Some("Contains emphasized items".to_owned()), true)), "the folder icon kind bubbles its child's dot");
 }

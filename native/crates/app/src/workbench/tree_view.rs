@@ -695,13 +695,12 @@ impl Workbench {
         // color its label and badge it, as in the explorer and Open Editors; a folder's includes its bubbling
         // children. The rows ask while they draw (`file_decoration` notes the ask); the frame's end sends them.
         let decoration = match super::host_requests::uri_parts(&item.dto["resourceUri"]) {
-            Ok(("file", path)) => self.file_decoration(&path, item.collapsible != Collapsible::None),
+            Ok(("file", path)) => self.file_decoration(&path, super::file_decorations::tree_item_is_dir(item)),
             _ => None,
         };
-        let decoration_color = self.decoration_color(decoration.as_ref(), self.setting("explorer.decorations.colors") != json!(false)).filter(|_| !(selected && focused));
-        let badge_color = decoration_color.unwrap_or(foreground);
-        let badge = self.decoration_badge(decoration.as_ref(), badge_color).filter(|_| self.setting("explorer.decorations.badges") != json!(false));
-        let badge = badge.map(|badge| if selected && focused { badge.text_color(foreground) } else { badge });
+        let (decoration_color, badge) = self.explorer_decoration(decoration.as_ref(), selected && focused, foreground, selection_foreground);
+        let badge_handle = handle.clone();
+        let badge = badge.map(|badge| badge.debug_selector(move || format!("tree-badge-{badge_handle}")));
         let clicked = handle.clone();
         let context_menu = context.clone();
         let menu_args = args.clone();
